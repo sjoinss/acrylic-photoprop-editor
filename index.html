@@ -548,7 +548,8 @@ dialog h2{margin:0;font-size:20px}
     const raw1 = mmLoops(inner);
     // 곡선 맞추기용: 거리장을 조금 더 흐려 계단 노이즈를 없애요(반경 1mm 모서리에서 이동량 약 0.01mm).
     const soft = exact ? raw1 : mmLoops(boxBlur(boxBlur(inner, w, h, 2), w, h, 2));
-    const curves = raw1.map((l) => cutCurve(l, exact, g.ppm, soft.length === raw1.length && raw1.length === 1 ? soft[0] : l));
+    const extra = reduceTol(cut.reduce);
+    const curves = raw1.map((l) => cutCurve(l, exact, g.ppm, soft.length === raw1.length && raw1.length === 1 ? soft[0] : l, extra));
     return { mask: kept.mask, sdf: s, curves, loops: curves.map(flattenCurve), removed: kept.removed, removedBoxes: kept.boxes.map((b) => boxMm(g, b)) };
   }
 
@@ -667,9 +668,13 @@ dialog h2{margin:0;font-size:20px}
   }
   function tangent(a, b) { const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / d, (b[1] - a[1]) / d]; }
   /** 촘촘한 윤곽선 → 직선 + 베지어 */
-  function fitCurve(dense, ppm) {
+  /** 점 줄이기 단계(0~10) → 추가 허용 오차(mm). 10단계에서 0.3mm까지 벗어날 수 있어요. */
+  const reduceTol = (v) => Math.max(0, Math.min(10, +v || 0)) * 0.03;
+  /** 곡선의 기준점(노드) 수 */
+  const curveNodes = (cv) => cv.segs.length;
+  function fitCurve(dense, ppm, extra = 0) {
     // 이진 마스크 윤곽의 흔들림(약 1px)은 따라가지 않도록 해상도에 맞춘 허용 오차
-    const tol = Math.max(0.06, 1 / ppm), win = Math.max(6, Math.round(1.0 * ppm));
+    const tol = Math.max(0.06, 1 / ppm) + extra, win = Math.max(6, Math.round(1.0 * ppm));
     const n = dense.length, corner = simplifyClosed(dense, 0.03);
     const idx = new Map(dense.map((p, i) => [p, i])), lines = [];
     for (let i = 0; i < corner.length; i++) {
@@ -714,11 +719,12 @@ dialog h2{margin:0;font-size:20px}
   }
   const polyCurve = (l) => ({ p: l[0].slice(), segs: [...l.slice(1), l[0]].map((q) => q.slice()) });
   /** dense: 마스크에서 뽑은 윤곽선. 곡선이 여기서 tol보다 벗어나면 다음 방법을 써요. */
-  function cutCurve(dense, exact, ppm, soft = dense) {
+  function cutCurve(dense, exact, ppm, soft = dense, extra = 0) {
     const simple = simplifyClosed(dense, 0.01);
     if (exact && maxDeviation(flattenCurve(exact), simple) <= Math.max(0.06, 1.5 / ppm)) return exact;
-    const fit = fitCurve(soft, ppm);
-    return maxDeviation(flattenCurve(fit), simple) <= Math.max(0.08, 1.6 / ppm) ? fit : polyCurve(simple);
+    const fit = fitCurve(soft, ppm, extra);
+    if (maxDeviation(flattenCurve(fit), simple) <= Math.max(0.08, 1.6 / ppm) + extra) return fit;
+    return polyCurve(extra ? simplifyClosed(dense, 0.01 + extra) : simple);
   }
 
   // ---------- 화이트 ----------
@@ -1111,7 +1117,7 @@ dialog h2{margin:0;font-size:20px}
   const api = {
     makeGrid, gridForCut, pickPpm, toMm, edt, dilate, erode, closing, opening, sdf, label, fillHoles, keepLargest,
     boxBlur, marchingSquares, simplifyClosed, contoursMm, imageAABB, unionBox, rasterAlpha, stickRect,
-    flattenCurve, maxDeviation, buildCut, buildWhite, toneSteps, tint, verify, checkRaster, resizePixels, buildPdf, imageMatrix, srgbIcc, uniqueNames, pngUp, deflate,
+    flattenCurve, maxDeviation, curveNodes, buildCut, buildWhite, toneSteps, tint, verify, checkRaster, resizePixels, buildPdf, imageMatrix, srgbIcc, uniqueNames, pngUp, deflate,
   };
   root.PhotopropCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
@@ -1141,7 +1147,7 @@ const handlers = {
   asset(m) { assets.set(m.id, { w: m.w, h: m.h, data: new Uint8ClampedArray(m.buf) }); return {}; },
   preview({ design, plate, wantCheck }) {
     const r = pipeline(design, plate, C.pickPpm(plate, 1.5e6, 20), memo);
-    const out = { g: r.g, cut: r.cut.loops, white: r.white.loops, levels: r.white.levels, removed: r.cut.removed, removedBoxes: r.cut.removedBoxes };
+    const out = { g: r.g, cut: r.cut.loops, white: r.white.loops, levels: r.white.levels, removed: r.cut.removed, removedBoxes: r.cut.removedBoxes, nodes: r.cut.curves.reduce((n, cv) => n + C.curveNodes(cv), 0) };
     if (wantCheck) out.check = C.checkRaster(r.d, r.g, r.alpha, r.cut, r.white).buffer;
     return out;
   },
@@ -1211,7 +1217,7 @@ onmessage = async (e) => {
     id: uid('d'), images: [],
     autoAlign: { on: true, mode: 'row', gap: 3, cross: 'center' },
     cut: {
-      shape: 'roundrect', margin: 1, radii: { tl: 1, tr: 1, br: 1, bl: 1 }, radiiLinked: true, strokeMm: 0.1,
+      shape: 'roundrect', margin: 1, reduce: 0, radii: { tl: 1, tr: 1, br: 1, bl: 1 }, radiiLinked: true, strokeMm: 0.1,
       color: { space: 'rgb', v: [1, 0, 0] },
       stick: { on: false, side: 'bottom', pos: 'center', width: 12, toEnd: true, length: 30, endRadius: 3, endStyle: 'round', jointRadius: 1, edgeMargin: 2 },
     },
@@ -1300,6 +1306,7 @@ onmessage = async (e) => {
           r.checkCv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(r.check), r.g.w, r.g.h), 0, 0);
         }
         if (ui.view === '3d') build3d();
+        const nEl = $('cutnodes'); if (nEl) nEl.textContent = nodesText();
       }
     } catch (e) { if (my === gen) { result = { cut: [], white: [], removed: 0, removedBoxes: [], cutPath: new Path2D(), whiteBands: [] }; toast('✕ 계산하지 못했어요: ' + e.message, true, schedule); } }
     running = false;
@@ -1554,6 +1561,7 @@ onmessage = async (e) => {
       h('div', { class: 'g2' }, btn('가로 간격 균등', () => distribute('x'), { disabled: dis2 }), btn('세로 간격 균등', () => distribute('y'), { disabled: dis2 })));
     return out;
   }
+  const nodesText = () => (result && result.nodes ? `현재 칼선 기준점: ${result.nodes}개` : '현재 칼선 기준점: 계산 중…');
   function panelCut() {
     const c = D().cut, s = c.stick, off = !s.on, follow = c.shape === 'follow';
     const out = [sec('칼선'),
@@ -1562,6 +1570,8 @@ onmessage = async (e) => {
     out.push(...color('칼선 색상 (PDF 안의 선 색)', c.color, '기본: 빨강'), help('칼선 색도 인쇄소 기준에 맞게 바꿀 수 있어요.'),
       num('선 굵기 (mm)', () => c.strokeMm, (v) => { c.strokeMm = v; }, { min: 0.01, max: 2, step: 0.05 }),
       range('여유: 이미지와의 간격', () => c.margin, (v) => { c.margin = v; }, { min: 0, max: 10, step: 0.1 }));
+    if (follow) out.push(range('점 줄이기', () => c.reduce, (v) => { c.reduce = v; }, { min: 0, max: 10, step: 1, show: (v) => (v ? `${v}단계 · 최대 ±${(v * 0.03).toFixed(2)} mm` : '끔') }),
+      h('p', { class: 'help', id: 'cutnodes' }, nodesText()), help('높일수록 칼선 기준점이 줄어 커팅이 매끄러워지지만, 윤곽에서 조금 더 벗어날 수 있어요.'));
     const r = c.radii, all = (v) => { r.tl = r.tr = r.br = r.bl = v; };
     if (follow) out.push(sec('모서리 둥글기 (mm)'), num('볼록 모서리 최소 반경', () => r.tl, all, { min: 0.5, max: 20 }));
     else if (c.shape === 'roundrect') {

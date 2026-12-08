@@ -27,7 +27,7 @@
     id: uid('d'), images: [],
     autoAlign: { on: true, mode: 'row', gap: 3, cross: 'center' },
     cut: {
-      shape: 'roundrect', margin: 1, radii: { tl: 1, tr: 1, br: 1, bl: 1 }, radiiLinked: true, strokeMm: 0.1,
+      shape: 'roundrect', margin: 1, reduce: 0, radii: { tl: 1, tr: 1, br: 1, bl: 1 }, radiiLinked: true, strokeMm: 0.1,
       color: { space: 'rgb', v: [1, 0, 0] },
       stick: { on: false, side: 'bottom', pos: 'center', width: 12, toEnd: true, length: 30, endRadius: 3, endStyle: 'round', jointRadius: 1, edgeMargin: 2 },
     },
@@ -116,6 +116,7 @@
           r.checkCv.getContext('2d').putImageData(new ImageData(new Uint8ClampedArray(r.check), r.g.w, r.g.h), 0, 0);
         }
         if (ui.view === '3d') build3d();
+        const nEl = $('cutnodes'); if (nEl) nEl.textContent = nodesText();
       }
     } catch (e) { if (my === gen) { result = { cut: [], white: [], removed: 0, removedBoxes: [], cutPath: new Path2D(), whiteBands: [] }; toast('✕ 계산하지 못했어요: ' + e.message, true, schedule); } }
     running = false;
@@ -370,6 +371,7 @@
       h('div', { class: 'g2' }, btn('가로 간격 균등', () => distribute('x'), { disabled: dis2 }), btn('세로 간격 균등', () => distribute('y'), { disabled: dis2 })));
     return out;
   }
+  const nodesText = () => (result && result.nodes ? `현재 칼선 기준점: ${result.nodes}개` : '현재 칼선 기준점: 계산 중…');
   function panelCut() {
     const c = D().cut, s = c.stick, off = !s.on, follow = c.shape === 'follow';
     const out = [sec('칼선'),
@@ -378,6 +380,8 @@
     out.push(...color('칼선 색상 (PDF 안의 선 색)', c.color, '기본: 빨강'), help('칼선 색도 인쇄소 기준에 맞게 바꿀 수 있어요.'),
       num('선 굵기 (mm)', () => c.strokeMm, (v) => { c.strokeMm = v; }, { min: 0.01, max: 2, step: 0.05 }),
       range('여유: 이미지와의 간격', () => c.margin, (v) => { c.margin = v; }, { min: 0, max: 10, step: 0.1 }));
+    if (follow) out.push(range('점 줄이기', () => c.reduce, (v) => { c.reduce = v; }, { min: 0, max: 10, step: 1, show: (v) => (v ? `${v}단계 · 최대 ±${(v * 0.03).toFixed(2)} mm` : '끔') }),
+      h('p', { class: 'help', id: 'cutnodes' }, nodesText()), help('높일수록 칼선 기준점이 줄어 커팅이 매끄러워지지만, 윤곽에서 조금 더 벗어날 수 있어요.'));
     const r = c.radii, all = (v) => { r.tl = r.tr = r.br = r.bl = v; };
     if (follow) out.push(sec('모서리 둥글기 (mm)'), num('볼록 모서리 최소 반경', () => r.tl, all, { min: 0.5, max: 20 }));
     else if (c.shape === 'roundrect') {

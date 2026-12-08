@@ -306,3 +306,12 @@ test('투명도별 화이트: 단계·포개짐·벡터 전용 PDF', async () =>
   assert.ok(!/\/(ExtGState|Separation|Pattern|Shading)|\/F\s*\(/.test(txt), '외부 참조 없음');
   assert.deepEqual(C.tint({ space: 'rgb', v: [0, 1, 1] }, 0.5).v, [0.5, 1, 1]);
 });
+
+test('칼선 점 줄이기: 단계를 올리면 기준점이 줄고 허용 오차 안에 있어요', () => {
+  const nodes = (r) => r.cut.curves.reduce((n, cv) => n + C.curveNodes(cv), 0);
+  const base = run(makeDesign({ cut: { shape: 'follow', reduce: 0 } }), 8);
+  const less = run(makeDesign({ cut: { shape: 'follow', reduce: 10 } }), 8);
+  assert.equal(less.cut.curves.length, 1);
+  assert.ok(nodes(less) < nodes(base), `${nodes(less)} < ${nodes(base)}`);
+  assert.ok(C.maxDeviation(less.cut.loops[0], base.cut.loops[0]) <= 0.3 + 0.2);
+});

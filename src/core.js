@@ -401,7 +401,8 @@
     const raw1 = mmLoops(inner);
     // 곡선 맞추기용: 거리장을 조금 더 흐려 계단 노이즈를 없애요(반경 1mm 모서리에서 이동량 약 0.01mm).
     const soft = exact ? raw1 : mmLoops(boxBlur(boxBlur(inner, w, h, 2), w, h, 2));
-    const curves = raw1.map((l) => cutCurve(l, exact, g.ppm, soft.length === raw1.length && raw1.length === 1 ? soft[0] : l));
+    const extra = reduceTol(cut.reduce);
+    const curves = raw1.map((l) => cutCurve(l, exact, g.ppm, soft.length === raw1.length && raw1.length === 1 ? soft[0] : l, extra));
     return { mask: kept.mask, sdf: s, curves, loops: curves.map(flattenCurve), removed: kept.removed, removedBoxes: kept.boxes.map((b) => boxMm(g, b)) };
   }
 
@@ -520,9 +521,13 @@
   }
   function tangent(a, b) { const d = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1; return [(b[0] - a[0]) / d, (b[1] - a[1]) / d]; }
   /** 촘촘한 윤곽선 → 직선 + 베지어 */
-  function fitCurve(dense, ppm) {
+  /** 점 줄이기 단계(0~10) → 추가 허용 오차(mm). 10단계에서 0.3mm까지 벗어날 수 있어요. */
+  const reduceTol = (v) => Math.max(0, Math.min(10, +v || 0)) * 0.03;
+  /** 곡선의 기준점(노드) 수 */
+  const curveNodes = (cv) => cv.segs.length;
+  function fitCurve(dense, ppm, extra = 0) {
     // 이진 마스크 윤곽의 흔들림(약 1px)은 따라가지 않도록 해상도에 맞춘 허용 오차
-    const tol = Math.max(0.06, 1 / ppm), win = Math.max(6, Math.round(1.0 * ppm));
+    const tol = Math.max(0.06, 1 / ppm) + extra, win = Math.max(6, Math.round(1.0 * ppm));
     const n = dense.length, corner = simplifyClosed(dense, 0.03);
     const idx = new Map(dense.map((p, i) => [p, i])), lines = [];
     for (let i = 0; i < corner.length; i++) {
@@ -567,11 +572,12 @@
   }
   const polyCurve = (l) => ({ p: l[0].slice(), segs: [...l.slice(1), l[0]].map((q) => q.slice()) });
   /** dense: 마스크에서 뽑은 윤곽선. 곡선이 여기서 tol보다 벗어나면 다음 방법을 써요. */
-  function cutCurve(dense, exact, ppm, soft = dense) {
+  function cutCurve(dense, exact, ppm, soft = dense, extra = 0) {
     const simple = simplifyClosed(dense, 0.01);
     if (exact && maxDeviation(flattenCurve(exact), simple) <= Math.max(0.06, 1.5 / ppm)) return exact;
-    const fit = fitCurve(soft, ppm);
-    return maxDeviation(flattenCurve(fit), simple) <= Math.max(0.08, 1.6 / ppm) ? fit : polyCurve(simple);
+    const fit = fitCurve(soft, ppm, extra);
+    if (maxDeviation(flattenCurve(fit), simple) <= Math.max(0.08, 1.6 / ppm) + extra) return fit;
+    return polyCurve(extra ? simplifyClosed(dense, 0.01 + extra) : simple);
   }
 
   // ---------- 화이트 ----------
@@ -964,7 +970,7 @@
   const api = {
     makeGrid, gridForCut, pickPpm, toMm, edt, dilate, erode, closing, opening, sdf, label, fillHoles, keepLargest,
     boxBlur, marchingSquares, simplifyClosed, contoursMm, imageAABB, unionBox, rasterAlpha, stickRect,
-    flattenCurve, maxDeviation, buildCut, buildWhite, toneSteps, tint, verify, checkRaster, resizePixels, buildPdf, imageMatrix, srgbIcc, uniqueNames, pngUp, deflate,
+    flattenCurve, maxDeviation, curveNodes, buildCut, buildWhite, toneSteps, tint, verify, checkRaster, resizePixels, buildPdf, imageMatrix, srgbIcc, uniqueNames, pngUp, deflate,
   };
   root.PhotopropCore = api;
   if (typeof module !== 'undefined' && module.exports) module.exports = api;

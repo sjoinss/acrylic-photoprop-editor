@@ -22,7 +22,7 @@ const handlers = {
   asset(m) { assets.set(m.id, { w: m.w, h: m.h, data: new Uint8ClampedArray(m.buf) }); return {}; },
   preview({ design, plate, wantCheck }) {
     const r = pipeline(design, plate, C.pickPpm(plate, 1.5e6, 20), memo);
-    const out = { g: r.g, cut: r.cut.loops, white: r.white.loops, levels: r.white.levels, removed: r.cut.removed, removedBoxes: r.cut.removedBoxes };
+    const out = { g: r.g, cut: r.cut.loops, white: r.white.loops, levels: r.white.levels, removed: r.cut.removed, removedBoxes: r.cut.removedBoxes, nodes: r.cut.curves.reduce((n, cv) => n + C.curveNodes(cv), 0) };
     if (wantCheck) out.check = C.checkRaster(r.d, r.g, r.alpha, r.cut, r.white).buffer;
     return out;
   },
